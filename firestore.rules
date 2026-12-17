@@ -1,0 +1,447 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidHandle(h) {
+      return h is string && h.size() >= 2 && h.size() <= 32 && h.matches('^[a-z0-9_\\.]+$');
+    }
+
+    function isValidPreset(p) {
+      return p in [
+        'tokyo-rain',
+        'espresso-craft',
+        'skate-golden',
+        'synth-studio',
+        'alpine-trail',
+        'pottery-wheel',
+        'noir-motion',
+        'amber-pulse',
+        'cobalt-drift'
+      ];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'handle', 'displayName', 'bio', 'avatarUrl',
+          'followersCount', 'followingCount', 'likesCount', 'visibility',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'handle', 'displayName', 'bio', 'avatarUrl',
+          'followersCount', 'followingCount', 'likesCount', 'visibility',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidHandle(data.handle)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && data.bio is string && data.bio.size() <= 160
+        && data.avatarUrl is string && data.avatarUrl.size() <= 512
+        && data.followersCount is int && data.followersCount >= 0
+        && data.followingCount is int && data.followingCount >= 0
+        && data.likesCount is int && data.likesCount >= 0
+        && data.visibility == 'public'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHashtags(tags) {
+      return tags is list
+        && tags.size() <= 8
+        && (tags.size() == 0 || (tags[0] is string && tags[0].size() >= 1 && tags[0].size() <= 32));
+    }
+
+    function isValidReel(data, reelId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorHandle', 'authorName', 'authorAvatar',
+          'caption', 'hashtags', 'soundTitle', 'soundArtist', 'durationSec',
+          'visualPreset', 'coverImage', 'visibility',
+          'likesCount', 'commentsCount', 'bookmarksCount', 'sharesCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'authorHandle', 'authorName', 'authorAvatar',
+          'caption', 'hashtags', 'soundTitle', 'soundArtist', 'durationSec',
+          'visualPreset', 'coverImage', 'visibility',
+          'likesCount', 'commentsCount', 'bookmarksCount', 'sharesCount',
+          'lastCommentId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == reelId
+        && isValidId(data.authorId)
+        && isValidHandle(data.authorHandle)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 48
+        && data.authorAvatar is string && data.authorAvatar.size() <= 512
+        && data.caption is string && data.caption.size() >= 1 && data.caption.size() <= 220
+        && isValidHashtags(data.hashtags)
+        && data.soundTitle is string && data.soundTitle.size() >= 1 && data.soundTitle.size() <= 80
+        && data.soundArtist is string && data.soundArtist.size() >= 1 && data.soundArtist.size() <= 60
+        && data.durationSec is int && data.durationSec >= 1 && data.durationSec <= 180
+        && isValidPreset(data.visualPreset)
+        && data.coverImage is string && data.coverImage.size() <= 512
+        && data.visibility in ['public', 'private']
+        && data.likesCount is int && data.likesCount >= 0
+        && data.commentsCount is int && data.commentsCount >= 0
+        && data.bookmarksCount is int && data.bookmarksCount >= 0
+        && data.sharesCount is int && data.sharesCount >= 0
+        && (!data.keys().hasAny(['lastCommentId']) || isValidId(data.lastCommentId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data, reelId, commentId) {
+      return data.keys().hasAll([
+          'id', 'reelId', 'authorId', 'authorHandle', 'authorName',
+          'authorAvatar', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'reelId', 'authorId', 'authorHandle', 'authorName',
+          'authorAvatar', 'text', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == commentId
+        && isValidId(data.reelId)
+        && data.reelId == reelId
+        && isValidId(data.authorId)
+        && data.authorId == request.auth.uid
+        && isValidHandle(data.authorHandle)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 48
+        && data.authorAvatar is string && data.authorAvatar.size() <= 512
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 280
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLike(data, reelId, userId) {
+      return data.keys().hasAll(['userId', 'reelId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'reelId', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && isValidId(data.reelId)
+        && data.reelId == reelId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBookmark(data, reelId, userId) {
+      return data.keys().hasAll(['userId', 'reelId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'reelId', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && isValidId(data.reelId)
+        && data.reelId == reelId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFollow(data, userId, targetUserId) {
+      return data.keys().hasAll([
+          'followerId', 'targetUserId', 'targetHandle', 'targetName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'followerId', 'targetUserId', 'targetHandle', 'targetName', 'createdAt'
+        ])
+        && isValidId(data.followerId)
+        && data.followerId == userId
+        && data.followerId == request.auth.uid
+        && isValidId(data.targetUserId)
+        && data.targetUserId == targetUserId
+        && data.targetUserId != userId
+        && isValidHandle(data.targetHandle)
+        && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 48
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isValidId(userId)
+        && (isOwner(userId) || (resource != null && existing().visibility == 'public'));
+      allow list: if existing().visibility == 'public';
+
+      allow create: if isVerifiedEmail()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().followersCount == 0
+        && incoming().followingCount == 0
+        && incoming().likesCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedEmail()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['handle', 'displayName', 'bio', 'avatarUrl', 'updatedAt']) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['followingCount', 'updatedAt'])
+            && (incoming().followingCount == existing().followingCount + 1 || incoming().followingCount == existing().followingCount - 1)
+          )
+        );
+
+      allow delete: if false;
+
+      // Subcollection: /users/{userId}/following/{targetUserId}
+      match /following/{targetUserId} {
+        allow get: if isValidId(userId) && isValidId(targetUserId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().followerId == userId;
+
+        allow create: if isVerifiedEmail()
+          && isValidId(userId)
+          && isValidId(targetUserId)
+          && isOwner(userId)
+          && isValidFollow(incoming(), userId, targetUserId)
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.followingCount
+             == get(/databases/$(database)/documents/users/$(userId)).data.followingCount + 1;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedEmail()
+          && isValidId(userId)
+          && isValidId(targetUserId)
+          && isOwner(userId)
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.followingCount
+             == get(/databases/$(database)/documents/users/$(userId)).data.followingCount - 1;
+      }
+    }
+
+    // --- Collection: /userPrivate/{userId} ---
+    match /userPrivate/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedEmail()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedEmail()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- Collection: /reels/{reelId} ---
+    match /reels/{reelId} {
+      allow get: if isValidId(reelId)
+        && resource != null
+        && (existing().visibility == 'public' || isOwner(existing().authorId));
+      allow list: if existing().visibility == 'public'
+        || (isSignedIn() && existing().authorId == request.auth.uid);
+
+      allow create: if isVerifiedEmail()
+        && isValidId(reelId)
+        && isValidReel(incoming(), reelId)
+        && incoming().authorId == request.auth.uid
+        && incoming().likesCount == 0
+        && incoming().commentsCount == 0
+        && incoming().bookmarksCount == 0
+        && incoming().sharesCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedEmail()
+        && isValidId(reelId)
+        && isValidReel(incoming(), reelId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isOwner(existing().authorId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'hashtags', 'visibility', 'updatedAt'])
+          ) ||
+          (
+            existing().visibility == 'public'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && incoming().likesCount == existing().likesCount + 1
+            && !exists(/databases/$(database)/documents/reels/$(reelId)/likes/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/reels/$(reelId)/likes/$(request.auth.uid))
+          ) ||
+          (
+            existing().visibility == 'public'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && incoming().likesCount == existing().likesCount - 1
+            && exists(/databases/$(database)/documents/reels/$(reelId)/likes/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/reels/$(reelId)/likes/$(request.auth.uid))
+          ) ||
+          (
+            existing().visibility == 'public'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bookmarksCount', 'updatedAt'])
+            && incoming().bookmarksCount == existing().bookmarksCount + 1
+            && !exists(/databases/$(database)/documents/reels/$(reelId)/bookmarks/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/reels/$(reelId)/bookmarks/$(request.auth.uid))
+          ) ||
+          (
+            existing().visibility == 'public'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bookmarksCount', 'updatedAt'])
+            && incoming().bookmarksCount == existing().bookmarksCount - 1
+            && exists(/databases/$(database)/documents/reels/$(reelId)/bookmarks/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/reels/$(reelId)/bookmarks/$(request.auth.uid))
+          ) ||
+          (
+            existing().visibility == 'public'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'lastCommentId', 'updatedAt'])
+            && incoming().commentsCount == existing().commentsCount + 1
+            && !exists(/databases/$(database)/documents/reels/$(reelId)/comments/$(incoming().lastCommentId))
+            && existsAfter(/databases/$(database)/documents/reels/$(reelId)/comments/$(incoming().lastCommentId))
+          ) ||
+          (
+            existing().visibility == 'public'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount', 'updatedAt'])
+            && incoming().sharesCount == existing().sharesCount + 1
+          )
+        );
+
+      allow delete: if isVerifiedEmail()
+        && isValidId(reelId)
+        && isOwner(existing().authorId);
+
+      // Subcollection: /reels/{reelId}/comments/{commentId}
+      match /comments/{commentId} {
+        allow get: if isValidId(reelId)
+          && isValidId(commentId)
+          && resource != null
+          && existing().reelId == reelId
+          && get(/databases/$(database)/documents/reels/$(reelId)).data.visibility == 'public';
+
+        allow list: if existing().reelId == reelId
+          && get(/databases/$(database)/documents/reels/$(reelId)).data.visibility == 'public';
+
+        allow create: if isVerifiedEmail()
+          && isValidId(reelId)
+          && isValidId(commentId)
+          && isValidComment(incoming(), reelId, commentId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/reels/$(reelId))
+          && get(/databases/$(database)/documents/reels/$(reelId)).data.visibility == 'public'
+          && getAfter(/databases/$(database)/documents/reels/$(reelId)).data.commentsCount
+             == get(/databases/$(database)/documents/reels/$(reelId)).data.commentsCount + 1
+          && getAfter(/databases/$(database)/documents/reels/$(reelId)).data.lastCommentId == commentId;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedEmail()
+          && isValidId(reelId)
+          && isValidId(commentId)
+          && isOwner(existing().authorId);
+      }
+
+      // Subcollection: /reels/{reelId}/likes/{userId}
+      match /likes/{userId} {
+        allow get: if isValidId(reelId) && isValidId(userId) && isOwner(userId);
+        allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+        allow create: if isVerifiedEmail()
+          && isValidId(reelId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidLike(incoming(), reelId, userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/reels/$(reelId))
+          && get(/databases/$(database)/documents/reels/$(reelId)).data.visibility == 'public'
+          && getAfter(/databases/$(database)/documents/reels/$(reelId)).data.likesCount
+             == get(/databases/$(database)/documents/reels/$(reelId)).data.likesCount + 1;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedEmail()
+          && isValidId(reelId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && getAfter(/databases/$(database)/documents/reels/$(reelId)).data.likesCount
+             == get(/databases/$(database)/documents/reels/$(reelId)).data.likesCount - 1;
+      }
+
+      // Subcollection: /reels/{reelId}/bookmarks/{userId}
+      match /bookmarks/{userId} {
+        allow get: if isValidId(reelId) && isValidId(userId) && isOwner(userId);
+        allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+        allow create: if isVerifiedEmail()
+          && isValidId(reelId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidBookmark(incoming(), reelId, userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/reels/$(reelId))
+          && get(/databases/$(database)/documents/reels/$(reelId)).data.visibility == 'public'
+          && getAfter(/databases/$(database)/documents/reels/$(reelId)).data.bookmarksCount
+             == get(/databases/$(database)/documents/reels/$(reelId)).data.bookmarksCount + 1;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedEmail()
+          && isValidId(reelId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && getAfter(/databases/$(database)/documents/reels/$(reelId)).data.bookmarksCount
+             == get(/databases/$(database)/documents/reels/$(reelId)).data.bookmarksCount - 1;
+      }
+    }
+
+    // Collection-group bounded reads strictly scoped to current user's own likes/bookmarks
+    match /{path=**}/likes/{likeUserId} {
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    match /{path=**}/bookmarks/{bookmarkUserId} {
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+  }
+}

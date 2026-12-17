@@ -1,0 +1,8 @@
+{
+  "name": "Remix ReelPulse",
+  "description": "Mobile-first vertical short-video feed and bulk creator studio built for Android and the web.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
